@@ -1,0 +1,10 @@
+# เปิดหน้าก่อน: skirnir open file:///<path>/examples/ui5-demo.html
+# แล้วรัน:      skirnir run examples/ui5-demo.skr --report report
+
+fill ui5=Input[label=Supplier] 1000123
+expect value ui5=Input[id=supplier] 1000123
+click ui5=Button[text=Go]
+expect text "Orders for 1000123"
+click "ui5=Button[text=Post Goods]" --yes
+expect text Posted
+expect no-errors

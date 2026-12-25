@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>UI5 demo</title>
+<script id="sap-ui-bootstrap" src="https://ui5.sap.com/resources/sap-ui-core.js"
+  data-sap-ui-theme="sap_horizon" data-sap-ui-libs="sap.m" data-sap-ui-async="true"
+  data-sap-ui-oninit="module:demo/init"></script>
+<script>
+  sap.ui.loader.config({ paths: { demo: "./" } });
+  sap.ui.define("demo/init", ["sap/m/Label", "sap/m/Input", "sap/m/Button", "sap/m/Text", "sap/m/MessageToast", "sap/ui/core/BusyIndicator"],
+    function (Label, Input, Button, Text, MessageToast, BusyIndicator) {
+      const input = new Input("supplier", { width: "20rem" });
+      const result = new Text({ text: "idle" });
+      new Label({ text: "Supplier", labelFor: input }).placeAt("content");
+      input.placeAt("content");
+      new Button({ text: "Go", type: "Emphasized", press: function () {
+        BusyIndicator.show(0);
+        setTimeout(function () { BusyIndicator.hide(); result.setText("Orders for " + input.getValue()); }, 1500);
+      } }).placeAt("content");
+      new Button({ text: "Post Goods", press: function () { MessageToast.show("Posted"); } }).placeAt("content");
+      result.placeAt("content");
+    });
+</script>
+</head>
+<body class="sapUiBody"><div id="content"></div></body>
+</html>
