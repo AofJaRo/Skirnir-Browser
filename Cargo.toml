@@ -2,6 +2,9 @@
 name = "skirnir"
 version = "0.1.0"
 edition = "2024"
+description = "Automated browser testing from the command line, for AI agents and scripts"
+license = "MIT"
+repository = "https://github.com/AofJaRo/Skirnir-Browser"
 
 [dependencies]
 anyhow = "1.0.105"
