@@ -259,7 +259,7 @@ async fn visible_text(s: &Session) -> Result<String> {
         }
         let read = async {
             let context = s.page.frame_execution_context(frame).await?.ok_or_else(|| anyhow!("page is not readable"))?;
-            s.eval_in(context, "document.body.innerText").await
+            s.eval_in(context, &format!("{PAGE_JS}.pageText()")).await
         };
         match read.await {
             Ok(Value::String(text)) => {
@@ -411,6 +411,30 @@ async fn run_command(s: &mut Session, command: &Command, cwd: &Path) -> Result<S
             let key = command.arg(0, "key")?.to_string();
             act(s, async |s| s.press(&key, confirmed).await).await?
         }
+        "upload" => {
+            let target = command.arg(0, "target")?.to_string();
+            command.arg(1, "file")?;
+            let mut files = Vec::new();
+            for name in &command.args[1..] {
+                let path = cwd.join(name);
+                if !path.is_file() {
+                    bail!("no such file: {}", path.display());
+                }
+                files.push(path.to_string_lossy().into_owned());
+            }
+            if !confirmed {
+                return Err(crate::fail(4, "uploading sends files from this computer to the site. add --yes to allow"));
+            }
+            act(s, async |s| s.upload(&target, files).await).await?
+        }
+        "tab" => match command.args.first().map(String::as_str) {
+            None | Some("list") => s.list_tabs().await?,
+            Some(number) => {
+                let number = number.parse().map_err(|_| crate::usage("tab [list | <number>]"))?;
+                s.switch_tab(number).await?;
+                page_summary(s).await?
+            }
+        },
         "select" => {
             let (target, value) = (command.arg(0, "target")?.to_string(), command.arg(1, "value")?.to_string());
             act(s, async |s| {

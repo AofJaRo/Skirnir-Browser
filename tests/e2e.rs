@@ -20,6 +20,38 @@ const APP: &str = r#"<!doctype html><meta charset="utf-8"><title>Demo app</title
 <button onclick="dlg.style.display='block'">Open dialog</button>
 <div id="dlg" style="display:none"><div id="sap-ui-blocklayer-popup" class="sapUiBLy" style="position:fixed;inset:0;background:#0004"></div>
 <div role="dialog" style="position:fixed;top:10px;left:10px;background:#fff"><button onclick="dlg.style.display='none'">Close dialog</button></div></div>
+<input type="file" id="f" style="display:none" onchange="out.textContent = 'got ' + this.files[0].name"><label for="f">Choose file</label>
+<a href="/child" target="_blank">Open child</a>
+<button onclick="out.textContent='custom'">Frobnicate</button><button onclick="out.textContent='bought'">Checkout</button>
+<x-card></x-card><x-btn>Submit</x-btn>
+<button id="child-shadow" onclick="out.textContent='revoked'"><x-i18n></x-i18n></button>
+<x-role role="button" aria-label="Purchase"></x-role>
+<x-banner></x-banner>
+<div id="two"><input type="file"><input type="file"></div><script>
+const make = (tag, props) => Object.assign(document.createElement(tag), props);
+customElements.define('x-card', class extends HTMLElement { connectedCallback() {
+  const input = make('input', { id: 'q' }), result = make('p', {});
+  const button = make('button', { textContent: 'Shadow go', onclick: () => result.textContent = 'shadow says ' + input.value });
+  this.attachShadow({ mode: 'open' }).append(make('label', { htmlFor: 'q', textContent: 'Shadow field' }), input, button, result);
+} });
+customElements.define('x-btn', class extends HTMLElement { connectedCallback() {
+  const button = make('button', {});
+  button.append(make('slot', {}));
+  this.attachShadow({ mode: 'open' }).append(button);
+} });
+customElements.define('x-i18n', class extends HTMLElement { connectedCallback() {
+  this.attachShadow({ mode: 'open' }).append(make('span', { textContent: 'Revoke' }));
+} });
+customElements.define('x-role', class extends HTMLElement { connectedCallback() {
+  this.attachShadow({ mode: 'open' }).append(make('div', { tabIndex: 0, textContent: 'go', onkeydown: (e) => { if (e.key === 'Enter') out.textContent = 'purchased'; } }));
+} });
+customElements.define('x-banner', class extends HTMLElement { connectedCallback() {
+  const root = this.attachShadow({ mode: 'open' }), wrapper = make('div', {});
+  wrapper.style.display = 'contents';
+  wrapper.append(make('b', { textContent: 'wrapped notice' }));
+  root.append(document.createTextNode('bare notice'), wrapper);
+} });
+</script>
 <iframe src="http://localhost:PORT/child" width="400" height="120"></iframe>"#;
 
 const CHILD: &str = r#"<!doctype html><title>child</title>
@@ -205,6 +237,65 @@ fn drives_a_page_in_the_background() {
     skirnir.ok(&["reload"]);
     assert_eq!(skirnir.ok(&["eval", "window.marker ?? 0"]).trim(), "0");
     skirnir.ok(&["goto", &url]);
+
+    // shadow DOM: หา กรอก กด และอ่านข้อความข้างใน web component ได้
+    skirnir.ok(&["fill", "label=Shadow field", "inside"]);
+    skirnir.ok(&["click", "text=Shadow go"]);
+    skirnir.ok(&["expect", "text", "shadow says inside"]);
+    skirnir.ok(&["fill", "css=#q", "again"]);
+    skirnir.ok(&["expect", "value", "css=#q", "again"]);
+    // ข้อความที่ส่งเข้า slot ต้องยังถูกตัวกันมองเห็น
+    let (code, text) = skirnir.run(&["click", "css=x-btn"]);
+    assert_eq!(code, 4, "slotted button: {text}");
+
+    // ข้อความของปุ่มอยู่ใน shadow ของลูก และปุ่มที่ focus อยู่ลึกใน shadow ต้องยังถูกกัน
+    let (code, text) = skirnir.run(&["click", "css=#child-shadow"]);
+    assert_eq!(code, 4, "label in a child's shadow: {text}");
+    skirnir.ok(&["eval", "document.querySelector('x-role').shadowRoot.querySelector('div').focus()"]);
+    let (code, text) = skirnir.run(&["press", "Enter"]);
+    assert_eq!(code, 4, "enter inside a shadow role=button: {text}");
+    skirnir.ok(&["expect", "text", "bare notice"]);
+    skirnir.ok(&["expect", "text", "wrapped notice"]);
+    let (code, text) = skirnir.run(&["upload", "css=#two", "Cargo-none", "--yes"]);
+    assert_eq!(code, 1, "{text}");
+    std::fs::write(skirnir.home.join("c.txt"), "c").unwrap();
+    let (code, text) = skirnir.run(&["upload", "css=#two", "c.txt", "--yes"]);
+    assert!(code == 1 && text.contains("file field"), "two inputs: {code} {text}");
+    // ไฟล์คำของผู้ใช้ที่อ่านไม่ได้ ต้องไม่ปล่อยผ่านเงียบ ๆ
+    std::fs::write(skirnir.home.join("risky-words.txt"), [0xbbu8, 0xd4, 0xb4]).unwrap();
+    let (code, text) = skirnir.run(&["click", "text=Frobnicate"]);
+    assert!(code == 4 && text.contains("risky-words.txt"), "{code} {text}");
+    std::fs::remove_file(skirnir.home.join("risky-words.txt")).unwrap();
+
+    // คำอันตรายที่เพิ่มในตัว และที่ผู้ใช้เพิ่มเอง    assert_eq!(skirnir.run(&["click", "text=Checkout"]).0, 4);
+    skirnir.ok(&["click", "text=Frobnicate"]);
+    std::fs::write(skirnir.home.join("risky-words.txt"), "# mine\nfrobnicate\n").unwrap();
+    assert_eq!(skirnir.run(&["click", "text=Frobnicate"]).0, 4, "user word");
+
+    // อัปโหลด: ไฟล์ออกจากเครื่องจึงต้อง --yes และเลือกผ่าน label ของ input ที่ซ่อนอยู่ได้
+    std::fs::write(skirnir.home.join("a.txt"), "a").unwrap();
+    std::fs::write(skirnir.home.join("b.txt"), "b").unwrap();
+    assert_eq!(skirnir.run(&["upload", "css=#f", "a.txt"]).0, 4);
+    skirnir.ok(&["upload", "css=#f", "a.txt", "--yes"]);
+    skirnir.ok(&["expect", "text", "got a.txt"]);
+    skirnir.ok(&["upload", "text=Choose file", "b.txt", "--yes"]);
+    skirnir.ok(&["expect", "text", "got b.txt"]);
+    let (code, text) = skirnir.run(&["upload", "css=#f", "missing.txt", "--yes"]);
+    assert!(code == 1 && text.contains("missing.txt"), "{code} {text}");
+    let (code, text) = skirnir.run(&["upload", "css=#f", "a.txt", "b.txt", "--yes"]);
+    assert!(code == 1 && text.contains("one file"), "{code} {text}");
+
+    // แท็บ: ตามไปแท็บใหม่ แล้วสลับกลับได้
+    assert_eq!(skirnir.ok(&["tab"]).lines().count(), 1);
+    skirnir.ok(&["click", "text=Open child"]);
+    let tabs = skirnir.ok(&["tab", "list"]);
+    assert!(tabs.lines().count() == 2 && tabs.contains("* 2 child"), "{tabs}");
+    skirnir.ok(&["tab", "1"]);
+    skirnir.ok(&["expect", "text", "got b.txt"]);
+    skirnir.ok(&["tab", "2"]);
+    skirnir.ok(&["expect", "url", "/child"]);
+    assert_eq!(skirnir.run(&["tab", "9"]).0, 1);
+    skirnir.ok(&["tab", "1"]);
 
     // สลับ headless ใหม่แล้วยังอยู่หน้าเดิม
     skirnir.ok(&["hide"]);

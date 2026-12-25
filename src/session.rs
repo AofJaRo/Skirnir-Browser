@@ -162,10 +162,14 @@ impl Session {
             .window_size(options.width, options.height)
             // หน้าต่างที่มองเห็นต้องให้หน้าเว็บพอดีกับหน้าต่างจริง ไม่เช่นนั้นส่วนล่างตกขอบและเลื่อนไม่ได้
             .viewport((!options.headed).then(|| Viewport { width: options.width, height: options.height, ..Default::default() }))
-            .request_timeout(Duration::from_millis(options.timeout_ms))
+            .request_timeout(Duration::from_millis(options.timeout_ms));
+        config = if options.session == crate::WINDOW_SESSION {
+            // หน้าต่างที่คนใช้ท่องเว็บเอง: ไม่เอาค่าตั้งต้นของ library ที่ลดการป้องกัน
+            config.disable_default_args().arg("no-first-run").arg("no-default-browser-check").arg("enable-automation")
+        } else {
             // ปิด site isolation เพื่อให้คุม iframe ต่างโดเมนได้ (Fiori Launchpad)
-            .arg("disable-site-isolation-trials")
-            .arg(("disable-features", "IsolateOrigins,site-per-process"));
+            config.arg("disable-site-isolation-trials").arg(("disable-features", "IsolateOrigins,site-per-process"))
+        };
         config = if options.headed { config.with_head() } else { config.new_headless_mode() };
         // library ยอมรับ certificate ผิดเป็นค่าเริ่มต้น เราให้ยอมเฉพาะเมื่อสั่ง --insecure
         config = if options.insecure { config.arg("ignore-certificate-errors") } else { config.respect_https_errors() };
@@ -191,11 +195,8 @@ impl Session {
         let page = browser.new_page("about:blank").await?;
         let logs = Arc::new(Mutex::new(Logs::default()));
         watch(&page, logs.clone(), options.session != crate::WINDOW_SESSION).await?;
-        let mut pid = None;
-        if options.headed {
-            close_other_tabs(&browser, &page).await;
-            pid = browser_pid(&browser).await;
-        }
+        close_other_tabs(&browser, &page).await;
+        let pid = if options.headed { browser_pid(&browser).await } else { None };
         let icon = pid.map(crate::window::keep_icon);
         let known_pages = browser.pages().await?.iter().map(|p| p.target_id().inner().clone()).collect();
         Ok(Session { browser, page, options, logs, refs: HashMap::new(), known_pages, profile, _icon: icon, pid })
@@ -229,6 +230,32 @@ impl Session {
             self.page = last.context("all tabs are closed. run: skirnir close")?.clone();
             self.refs.clear();
         }
+        Ok(())
+    }
+
+    /// แท็บที่เปิดอยู่ เรียงตามลำดับที่เจอ
+    async fn tabs(&self) -> Result<Vec<Page>> {
+        let pages = self.browser.pages().await?;
+        Ok(self.known_pages.iter().filter_map(|id| pages.iter().find(|p| p.target_id().inner() == id).cloned()).collect())
+    }
+
+    pub async fn list_tabs(&self) -> Result<String> {
+        let mut lines = Vec::new();
+        for (index, page) in self.tabs().await?.into_iter().enumerate() {
+            let mark = if page.target_id() == self.page.target_id() { '*' } else { ' ' };
+            let title = page.get_title().await?.unwrap_or_default();
+            let url = page.url().await?.unwrap_or_default();
+            lines.push(format!("{mark} {} {title}  {url}", index + 1));
+        }
+        Ok(lines.join("\n"))
+    }
+
+    pub async fn switch_tab(&mut self, number: usize) -> Result<()> {
+        let tabs = self.tabs().await?;
+        let page = number.checked_sub(1).and_then(|i| tabs.get(i)).context("no such tab. run: skirnir tab")?.clone();
+        page.bring_to_front().await?;
+        self.page = page;
+        self.refs.clear();
         Ok(())
     }
 

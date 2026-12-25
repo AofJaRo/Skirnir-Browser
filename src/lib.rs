@@ -29,7 +29,9 @@ session   open [url] [--headed] [--insecure] [--auth name] [--viewport WxH] [--l
           status | show | hide | close
           auth save <name> | auth list | auth delete <name>
 page      goto <url> | reload | back | snapshot | text [target] | screenshot [file] [--full] | pdf [file] | save [file]
+          tab [list | <number>]
 act       click <target> [--yes] | fill <target> <text> | press <key> [--yes] | select <target> <value>
+          upload <target> <file>... --yes
           dialog accept --yes | dialog dismiss
 check     wait [seconds] | expect text|no-text|url <s> | expect visible <target> | expect value <target> <s> | expect no-errors
 debug     console [--errors] | network [--failed] | messages | eval <js> | clear-logs

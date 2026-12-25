@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, anyhow, bail};
 use chromiumoxide::cdp::browser_protocol::dom::{
     BackendNodeId, DescribeNodeParams, GetContentQuadsParams, GetNodeForLocationParams, Node, ResolveNodeParams,
+    SetFileInputFilesParams,
 };
 use chromiumoxide::cdp::browser_protocol::input::{
     DispatchKeyEventParams, DispatchKeyEventType, DispatchMouseEventParams, DispatchMouseEventType, InsertTextParams,
@@ -20,6 +21,10 @@ use crate::session::{PAGE_JS, Session};
 impl Session {
     /// รอจนเจอ element เดียว (เหมือน auto-wait) ถ้าเจอหลายตัวถือว่า error
     pub async fn resolve(&self, target: &str) -> Result<RemoteObjectId> {
+        self.resolve_with(target, false).await
+    }
+
+    async fn resolve_with(&self, target: &str, hidden: bool) -> Result<RemoteObjectId> {
         if is_ref(target) {
             let Some(&node) = self.refs.get(target) else {
                 return Err(crate::fail(1, format!("unknown ref {target}. run: skirnir snapshot")));
@@ -32,7 +37,7 @@ impl Session {
             .iter()
             .find_map(|k| Some((*k, target.strip_prefix(&format!("{k}="))?)))
             .unwrap_or(("css", target));
-        let list = format!("{PAGE_JS}.find({}, {})", json!(kind), json!(query));
+        let list = format!("{PAGE_JS}.find({}, {}, {hidden})", json!(kind), json!(query));
         let deadline = Instant::now() + self.timeout();
         loop {
             let mut found = Vec::new();
@@ -150,6 +155,25 @@ impl Session {
         reply.result.result.value.ok_or_else(|| anyhow!("cannot verify what {target} would click"))
     }
 
+    /// ใส่ไฟล์ให้ช่องเลือกไฟล์โดยตรง ไม่เปิดหน้าต่างเลือกไฟล์ของ Windows
+    pub async fn upload(&self, target: &str, files: Vec<String>) -> Result<()> {
+        let object = self.resolve_with(target, true).await?;
+        let params = CallFunctionOnParams::builder()
+            .object_id(object)
+            .function_declaration(format!("function() {{ return ({PAGE_JS}).fileInput(this) }}"))
+            .return_by_value(false)
+            .build()
+            .map_err(|e| anyhow!(e))?;
+        let found = self.page.execute(params).await?.result.result.object_id;
+        let input = found.ok_or_else(|| anyhow!("{target} is not a single file field. point at one input"))?;
+        if files.len() > 1 && self.call(&input, "multiple", None).await? != Value::Bool(true) {
+            bail!("{target} takes one file only");
+        }
+        let params = SetFileInputFilesParams::builder().files(files).object_id(input).build().map_err(|e| anyhow!(e))?;
+        self.page.execute(params).await?;
+        Ok(())
+    }
+
     pub async fn fill(&self, target: &str, text: &str) -> Result<()> {
         let object = self.resolve(target).await?;
         let error = self.call(&object, "focusForTyping", None).await?;
@@ -222,11 +246,17 @@ fn pseudo_owner(node: &Node, pseudo: BackendNodeId) -> Option<BackendNodeId> {
 }
 
 fn guard(label: &str, confirmed: bool) -> Result<()> {
-    if !confirmed && crate::policy::is_risky(label) {
-        let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
-        return Err(crate::fail(4, format!("blocked: \"{label}\" looks like it changes data. add --yes to allow")));
+    if confirmed {
+        return Ok(());
     }
-    Ok(())
+    match crate::policy::is_risky(label) {
+        Ok(false) => Ok(()),
+        Ok(true) => {
+            let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+            Err(crate::fail(4, format!("blocked: \"{label}\" looks like it changes data. add --yes to allow")))
+        }
+        Err(e) => Err(crate::fail(4, format!("blocked: cannot read risky-words.txt ({e}). save it as UTF-8, or add --yes to allow"))),
+    }
 }
 
 pub fn is_ref(target: &str) -> bool {

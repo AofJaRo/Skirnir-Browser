@@ -3,6 +3,33 @@
   const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
   const INTERACTIVE = 'button,a,input,textarea,select,[role=button],[role=link],[role=tab],[role=option],[role=menuitem],[role=checkbox],[role=radio],li,td,label';
 
+  // เดินทะลุ shadow root แบบ open (web component) ทั้งตอนค้นหาและตอนเช็กว่าอะไรบังอะไร
+  function deep(root, out = []) {
+    for (const el of root.querySelectorAll('*')) {
+      out.push(el);
+      if (el.shadowRoot) deep(el.shadowRoot, out);
+    }
+    return out;
+  }
+  const up = (n) => n.assignedSlot ?? n.parentNode ?? n.host;
+  const within = (outer, n) => {
+    for (; n; n = up(n)) if (n === outer) return true;
+    return false;
+  };
+  const closestDeep = (el, selector) => {
+    for (let n = el; n; n = up(n)) if (n.matches?.(selector)) return n;
+    return null;
+  };
+  /** ข้อความตามที่แสดงจริง รวมสิ่งที่ส่งเข้า slot ซึ่ง innerText ของปุ่มใน shadow มองไม่เห็น */
+  function flatText(node, glue) {
+    if (node.nodeType === 3) return node.data;
+    if ((node.nodeType !== 1 && node.nodeType !== 11) || node.matches?.('style,script')) return '';
+    const assigned = node.localName === 'slot' ? node.assignedNodes({ flatten: true }) : [];
+    const children = assigned.length ? assigned : (node.shadowRoot ?? node).childNodes;
+    return [...children].map((child) => flatText(child, glue)).join(glue).trim();
+  }
+  const hasShadowParts = (el) => !!el.shadowRoot || [...el.querySelectorAll('*')].some((e) => e.shadowRoot || e.localName === 'slot');
+
   function ui5Controls(selector) {
     const match = selector.match(/^([\w.*]+)((?:\[\w+=[^\]]*\])*)$/);
     if (!match) throw new Error('bad ui5 selector (example: ui5=Button[text=Save])');
@@ -26,43 +53,52 @@
     }).map((c) => c.getDomRef()).filter((dom) => dom && visible(dom));
   }
 
-  function find(kind, query) {
+  /** hidden = ยอมรับช่องเลือกไฟล์ที่ซ่อนอยู่ (เว็บส่วนใหญ่ซ่อนไว้หลังปุ่ม) */
+  function find(kind, query, hidden) {
     if (kind === 'ui5') return ui5Controls(query);
-    const all = () => [...document.querySelectorAll('body *')];
+    const all = () => deep(document.body);
     if (kind === 'text') {
+      const inner = (el) => [...el.children, ...(el.shadowRoot?.children ?? [])];
       const hits = all().filter((el) => visible(el) && el.innerText?.trim() === query
-        && ![...el.children].some((child) => child.innerText?.trim() === query));
-      return [...new Set(hits.map((el) => el.closest(INTERACTIVE) ?? el))];
+        && !inner(el).some((child) => child.innerText?.trim() === query));
+      return [...new Set(hits.map((el) => closestDeep(el, INTERACTIVE) ?? el))];
     }
     if (kind === 'label') {
       const named = (el) => [el.getAttribute('aria-label'), el.getAttribute('placeholder'),
         ...[...(el.labels ?? [])].map((l) => l.innerText),
-        ...(el.getAttribute('aria-labelledby') ?? '').split(' ').map((id) => document.getElementById(id)?.innerText)];
+        ...(el.getAttribute('aria-labelledby') ?? '').split(' ').map((id) => el.getRootNode().getElementById(id)?.innerText)];
       return all().filter((el) => el.matches('input,textarea,select,button,[role],[contenteditable]')
-        && visible(el) && named(el).some((n) => n?.trim().replace(/\s*[:*]$/, '') === query));
+        && (visible(el) || (hidden && el.type === 'file'))
+        && named(el).some((n) => n?.trim().replace(/\s*[:*]$/, '') === query));
     }
-    return [...document.querySelectorAll(query)].filter(visible);
+    const roots = [document, ...deep(document).map((el) => el.shadowRoot).filter(Boolean)];
+    return roots.flatMap((root) => [...root.querySelectorAll(query)]).filter((el) => hidden || visible(el));
   }
 
   /** ข้อความที่ใช้ตัดสินว่าปุ่มนี้เปลี่ยนข้อมูลหรือไม่ */
   function labelOf(el) {
-    const target = el.closest('button,a,[role=button],[role=menuitem],input[type=submit],input[type=button]') ?? el;
+    const target = closestDeep(el, 'button,a,[role=button],[role=menuitem],input[type=submit],input[type=button]') ?? el;
     const byId = (target.getAttribute('aria-labelledby') ?? '').split(' ')
-      .map((id) => document.getElementById(id)?.textContent ?? '');
+      .map((id) => target.getRootNode().getElementById?.(id)?.textContent ?? '');
     const isField = target.matches('input,textarea,select');
+    // สองแบบ: เว้นวรรคกันคำติดกัน และไม่เว้นสำหรับคำที่ถูกตัดเป็นหลาย element เช่น <u>D</u>elete
+    const parts = !isField && hasShadowParts(target) ? [...new Set([flatText(target, ' '), flatText(target, '')])] : [];
     const own = !isField ? target.innerText : ['submit', 'button'].includes(target.type) ? target.value : '';
-    return [target.getAttribute('aria-label'), target.getAttribute('title'), own, ...byId].filter(Boolean).join(' ');
+    return [target.getAttribute('aria-label'), target.getAttribute('title'), own, ...parts, ...byId].filter(Boolean).join(' ');
   }
 
   /** เลื่อนเข้าจอแล้วเช็กว่ากดได้จริง */
   function probe(el) {
     el.scrollIntoView({ block: 'center', inline: 'center' });
     if (!visible(el)) return { error: 'element is not visible' };
-    if (el.closest('[disabled],[aria-disabled="true"]')) return { error: 'element is disabled' };
+    if (closestDeep(el, '[disabled],[aria-disabled="true"]')) return { error: 'element is disabled' };
     const r = el.getBoundingClientRect();
-    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-    const inLabel = hit && [...(el.labels ?? [])].some((l) => l.contains(hit));
-    if (!hit || !(el.contains(hit) || inLabel)) {
+    const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+    let hit = document.elementFromPoint(x, y);
+    // document เห็นแค่ตัว host ต้องถามต่อใน shadow root ทีละชั้น
+    for (let inner; (inner = hit?.shadowRoot?.elementFromPoint(x, y)) && inner !== hit;) hit = inner;
+    const inLabel = hit && [...(el.labels ?? [])].some((l) => within(l, hit));
+    if (!hit || !(within(el, hit) || inLabel)) {
       return { error: 'covered by ' + (hit ? `<${hit.tagName.toLowerCase()} id="${hit.id}" class="${hit.className}">` : 'nothing (off screen)') };
     }
     return { label: labelOf(el) };
@@ -74,7 +110,7 @@
     let el = document.activeElement;
     while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
     if (!el || el.matches('iframe,frame')) return null;
-    const button = el.closest('button,a,[role=button],[role=menuitem],input[type=submit],input[type=button],input[type=image]');
+    const button = closestDeep(el, 'button,a,[role=button],[role=menuitem],input[type=submit],input[type=button],input[type=image]');
     if (button) return labelOf(button);
     // Enter ในช่องกรอกของ form จะกดปุ่ม submit ตัวแรก
     if (key === 'Enter' && el.matches('input') && el.form) {
@@ -87,12 +123,13 @@
   /** this = element ที่สั่งกด, hit = element ที่อยู่ตรงพิกัดจริง */
   function reaches(el, hit) {
     const node = hit.nodeType === 1 ? hit : hit.parentElement;
-    const inside = !!node && (el.contains(node) || [...(el.labels ?? [])].some((l) => l.contains(node)));
+    const inside = !!node && (within(el, node) || [...(el.labels ?? [])].some((l) => within(l, node)));
     return { inside, label: node ? labelOf(node) : '' };
   }
 
   function focusForTyping(el) {
-    const input = el.matches('input,textarea,[contenteditable]') ? el : el.querySelector('input,textarea,[contenteditable]');
+    const fields = 'input,textarea,[contenteditable]';
+    const input = el.matches(fields) ? el : el.querySelector(fields) ?? el.shadowRoot?.querySelector(fields);
     if (!input) return 'element is not a text field';
     if (input.disabled || input.readOnly) return 'field is disabled or read-only';
     input.focus();
@@ -110,6 +147,35 @@
     select.dispatchEvent(new Event('input', { bubbles: true }));
     select.dispatchEvent(new Event('change', { bubbles: true }));
     return '';
+  }
+
+  /** ช่องเลือกไฟล์ที่ element นี้หมายถึง: ตัวมันเอง, label ของมัน หรือช่องที่อยู่ข้างใน */
+  function fileInput(el) {
+    const file = 'input[type=file]';
+    if (el.matches(file)) return el;
+    if (el.control?.type === 'file') return el.control;
+    const inside = [...deep(el), ...(el.shadowRoot ? deep(el.shadowRoot) : [])].filter((e) => e.matches(file));
+    return inside.length === 1 ? inside[0] : null;
+  }
+
+  const multiple = (el) => el.multiple;
+
+  /** ข้อความบนหน้า รวมที่อยู่ใน shadow root ซึ่ง body.innerText ไม่รวมให้ */
+  function shownText(node) {
+    if (node.nodeType === 3) {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getClientRects().length ? node.data.trim() : '';
+    }
+    if (node.nodeType !== 1 || node.matches('style,script,template')) return '';
+    // กล่อง display: contents ไม่มีกรอบของตัวเอง ต้องถามลูกทีละตัว
+    if (getComputedStyle(node).display === 'contents') return [...node.childNodes].map(shownText).join(' ');
+    return visible(node) ? node.innerText : '';
+  }
+
+  function pageText() {
+    const shadow = deep(document).flatMap((el) => [...(el.shadowRoot?.childNodes ?? [])]).map(shownText);
+    return [document.body.innerText, ...shadow.filter(Boolean)].join('\n');
   }
 
   function busy() {
@@ -130,5 +196,5 @@
     return [...new Set(out)];
   }
 
-  return { find, labelOf, probe, focusedLabel, reaches, focusForTyping, choose, busy, messages };
+  return { find, labelOf, probe, focusedLabel, reaches, focusForTyping, choose, fileInput, multiple, pageText, busy, messages };
 })()
