@@ -1,24 +1,31 @@
-﻿# สร้าง skirnir.ico จาก SVG โดยให้ skirnir เป็นคนวาดเอง (ต้องติดตั้ง skr แล้ว)
-#   skirnir.svg        รุ่นเต็ม ใช้กับขนาด 48 ขึ้นไป
-#   skirnir-small.svg  รุ่นย่อ ใช้กับ 16-32 เพราะรายละเอียดของรุ่นเต็มจะเลือน
+﻿# สร้าง skirnir.ico จาก skirnir-logo.jpg โดยให้ skirnir เป็นคนวาดเอง (ต้องติดตั้ง skr แล้ว)
+#   48 ขึ้นไป  ทั้ง tile ตัดมุมให้โปร่งใส
+#   16-32       เฉพาะวงแหวนกับตา เพราะปีกและรัศมีจะเลือนจนเป็นจุด
+# ภาพต้นฉบับออกแบบด้วย Google Antigravity (Nano Banana)
 # รัน: powershell -File assets\make-icon.ps1
 $ErrorActionPreference = 'Stop'
 $sizes = 16, 24, 32, 48, 64, 128, 256
-function Get-DataUrl($name) {
-    'data:image/svg+xml;base64,' + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PSScriptRoot\$name"))
-}
+$logo = 'data:image/jpeg;base64,' + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PSScriptRoot\skirnir-logo.jpg"))
 
-# SVG ยาวเกินกว่าจะส่งทาง command line จึงเขียนใส่หน้าเว็บชั่วคราว
+# ภาพยาวเกินกว่าจะส่งทาง command line จึงเขียนใส่หน้าเว็บชั่วคราว
 # วาดลง canvas จึงได้มุมโปร่งใส (screenshot จะได้พื้นขาว)
 $page = Join-Path ([IO.Path]::GetTempPath()) 'skirnir-icon.html'
 @"
 <!doctype html><meta charset="utf-8"><script>
 window.render = async () => {
-  const load = async (src) => { const i = new Image(); i.src = src; await i.decode(); return i; };
-  const full = await load('$(Get-DataUrl 'skirnir.svg')'), small = await load('$(Get-DataUrl 'skirnir-small.svg')');
+  const logo = new Image(); logo.src = '$logo'; await logo.decode();
   return [$($sizes -join ',')].map(n => {
     const c = document.createElement('canvas'); c.width = c.height = n;
-    c.getContext('2d').drawImage(n <= 32 ? small : full, 0, 0, n, n);
+    const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
+    g.beginPath();
+    if (n <= 32) {
+      g.arc(n / 2, n / 2, n / 2, 0, 2 * Math.PI); g.clip();
+      g.drawImage(logo, 254, 250, 516, 516, 0, 0, n, n);
+    } else {
+      // พิกัดของภาพต้นฉบับ 1024x1024: มุมมนรัศมี 222
+      g.roundRect(0, 0, n, n, n * 222 / 1024); g.clip();
+      g.drawImage(logo, 0, 0, n, n);
+    }
     return c.toDataURL('image/png').split(',')[1];
   }).join(' ');
 };

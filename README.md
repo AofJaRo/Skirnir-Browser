@@ -1,5 +1,7 @@
 # Skirnir (`skr`): automated browser testing for AI agents and the command line
 
+<p align="center"><img src="assets/skirnir-256.png" width="160" alt="Skirnir logo: a blue eye in a gold ring with a halo and two small wings"></p>
+
 In Norse myth, Skírnir is the god Freyr's trusted messenger, who goes on errands for him and reports back. `skr` is the short alias and accepts every command `skirnir` does.
 
 Skirnir lets an AI agent, or you, test web apps from the command line. It drives Edge or Chrome headless by default, so no window covers your screen while tests run.
