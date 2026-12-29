@@ -9,12 +9,25 @@ use base64::Engine as _;
 pub fn start_page() -> Result<String> {
     let logo = base64::engine::general_purpose::STANDARD.encode(include_bytes!("../assets/skirnir-256.png"));
     let html = format!(
-        r#"<!doctype html><meta charset="utf-8"><title>Skirnir</title>
+        r#"<!doctype html><html lang="en"><meta charset="utf-8"><title>Skirnir</title>
 <link rel="icon" href="data:image/png;base64,{logo}">
-<body style="margin:0;height:100vh;display:grid;place-content:center;justify-items:center;background:#FBF3E0;color:#6E4706;font:16px 'Segoe UI',sans-serif">
-<img src="data:image/png;base64,{logo}" width="192" alt="">
-<h1 style="margin:16px 0 4px;font-weight:600">Skirnir</h1>
-<p>พิมพ์ที่อยู่เว็บในช่องด้านบน</p>"#
+<style>
+body {{ margin:0; min-height:100vh; display:grid; place-content:center; justify-items:center; background:#FBF3E0; color:#5A3D0A; font:15px/1.6 'Segoe UI',sans-serif; text-align:center }}
+main {{ max-width:640px; padding:24px }}
+h1 {{ margin:8px 0 0; font-weight:600; color:#6E4706 }}
+blockquote {{ margin:12px 0 16px; font-style:italic; color:#8A6420 }}
+code {{ display:inline-block; padding:4px 14px; border-radius:6px; background:#F1E4C4; font-family:Consolas,monospace }}
+.hint {{ margin-top:20px; font-size:13px; color:#8A6420 }}
+</style>
+<main>
+<img src="data:image/png;base64,{logo}" width="128" alt="">
+<h1>The Legend of Skirnir</h1>
+<blockquote>Command from the high seat. Let the shining envoy cross the web for you.</blockquote>
+<p>Freyr sat on Hliðskjálf, the high seat that looks over all the worlds. He could see far, but he did not make the journey himself. He sent Skírnir, the bright one, who rode through darkness and flickering fire and came back with an answer. When the gods needed Gleipnir, a binding as thin as silk that would not break, it was Skírnir who went down to the dwarves.</p>
+<p>Your high seat is the terminal. The web below is full of tabs, popups and login walls. You do not have to wade through it yourself. Send your envoy: it works quietly in the background, leaves no window in your way, and brings the result back to you.</p>
+<code>skr run your-test.skr</code>
+<p class="hint">Or type a web address in the bar above.</p>
+</main>"#
     );
     std::fs::create_dir_all(crate::home())?;
     let file = crate::home().join("start.html");
@@ -117,6 +130,15 @@ mod win32 {
         windows: Vec<isize>,
     }
 
+    const ICON: &[u8] = include_bytes!("../assets/skirnir.ico");
+
+    /// Windows จำรูปไอคอนตาม path ชื่อไฟล์จึงต้องเปลี่ยนเมื่อรูปเปลี่ยน ไม่อย่างนั้น taskbar ยังแสดงรูปเก่า
+    fn icon_file() -> std::path::PathBuf {
+        let mut hasher = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(ICON, &mut hasher);
+        crate::home().join(format!("skirnir-{:016x}.ico", std::hash::Hasher::finish(&hasher)))
+    }
+
     /// Edge ผูกปุ่ม taskbar ไว้กับรหัสแอปของตัวเอง ต้องให้หน้าต่างเป็นแอป "skirnir" จึงจะใช้ไอคอนเรา
     pub fn brand(window: isize) -> windows::core::Result<()> {
         use windows::Win32::Foundation::{HWND, PROPERTYKEY};
@@ -127,7 +149,7 @@ mod win32 {
         use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
         use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 
-        let icon = format!("{},0", crate::home().join("skirnir.ico").display());
+        let icon = format!("{},0", icon_file().display());
         let command = format!("\"{}\"", std::env::current_exe()?.display());
         // รหัสแอปต้องตั้งเป็นอย่างสุดท้าย ค่า relaunch จึงจะมีผล
         let values: [(&PROPERTYKEY, &str); 4] = [
@@ -149,8 +171,8 @@ mod win32 {
     pub fn load_icons() -> Option<(isize, isize)> {
         static ICONS: std::sync::OnceLock<Option<(isize, isize)>> = std::sync::OnceLock::new();
         *ICONS.get_or_init(|| {
-            let file = crate::home().join("skirnir.ico");
-            std::fs::write(&file, include_bytes!("../assets/skirnir.ico")).ok()?;
+            let file = icon_file();
+            std::fs::write(&file, ICON).ok()?;
             let wide: Vec<u16> = file.to_string_lossy().encode_utf16().chain([0]).collect();
             // ขนาดไม่เกิน 32 ใช้รุ่นย่อใน .ico ซึ่งอ่านออกบน taskbar
             let load = |size| unsafe {

@@ -144,7 +144,7 @@ Run `skirnir help`. Exit codes: 0 ok, 1 failed, 2 usage, 3 no session, 4 blocked
 - The background process exits after 30 minutes without a command, unless a visible window is still open.
 - A new popup starts collecting console and network errors at the next command, so its earliest errors may be missed.
 - `expect no-errors` counts every HTTP status of 400 or higher, including 401 during single sign-on and a missing favicon. Run `clear-logs` after logging in.
-- Parts of `skirnir help` and the start page are in Thai.
+- Parts of `skirnir help` are in Thai.
 
 ## Development
 
